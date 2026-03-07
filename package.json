@@ -25,6 +25,9 @@
     "url": "https://github.com/ll1r1k-1337/tg-bot-tiktok-downloader/issues"
   },
   "homepage": "https://github.com/ll1r1k-1337/tg-bot-tiktok-downloader#readme",
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {
     "@nestjs/common": "^11.1.16",
     "@nestjs/config": "^4.0.3",
