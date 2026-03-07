@@ -1,7 +1,7 @@
 # TikTok Downloader Telegram Bot
 
 ## 🎯 Обзор проекта
-Telegram-бот для скачивания видео из TikTok без водяных знаков. Бот принимает ссылку на видео от пользователя, обращается к стороннему API для извлечения прямой ссылки на медиафайл и отправляет готовое видео обратно в чат.
+Telegram-бот для скачивания видео из TikTok без водяных знаков. Бот принимает ссылку на видео от пользователя, обращается к публичному API (tikwm) для извлечения прямой ссылки на медиафайл и отправляет готовое видео обратно в чат.
 
 ## 🛠 Технологический стек
 * **Язык:** TypeScript
@@ -42,9 +42,8 @@ Jules, пожалуйста, используй этот README как руко�
 ### 1. Переменные окружения
 Создайте файл `.env` в корне проекта на основе `.env.example`:
 
-> **Примечание:** Получите `BOT_TOKEN` у [@BotFather](https://t.me/BotFather) в Telegram. Для `TIKTOK_API_KEY` используйте ключ от выбранного сервиса (например, с RapidAPI).
+> **Примечание:** Получите `BOT_TOKEN` у [@BotFather](https://t.me/BotFather) в Telegram.
 
 ```env
 BOT_TOKEN=your_telegram_bot_token_here
-TIKTOK_API_KEY=your_rapidapi_or_custom_key_here
 NODE_ENV=development
