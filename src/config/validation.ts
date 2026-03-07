@@ -1,10 +1,12 @@
-import * as Joi from 'joi';
+import { z } from 'zod';
 
-export const validationSchema = Joi.object({
-  NODE_ENV: Joi.string()
-    .valid('development', 'production', 'test')
-    .default('development'),
-  PORT: Joi.number().default(3000),
-  BOT_TOKEN: Joi.string().required(),
-  TIKTOK_API_KEY: Joi.string().required(),
+export const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  PORT: z.coerce.number().default(3000),
+  BOT_TOKEN: z.string().min(1, 'BOT_TOKEN is required'),
+  TIKTOK_API_KEY: z.string().min(1, 'TIKTOK_API_KEY is required'),
 });
+
+export function validate(config: Record<string, unknown>) {
+  return envSchema.parse(config);
+}

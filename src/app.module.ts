@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TelegrafModule } from 'nestjs-telegraf';
 import configuration from './config/configuration';
-import { validationSchema } from './config/validation';
+import { validate } from './config/validation';
 import { BotUpdate } from './handlers/bot.update';
 import { TiktokService } from './services/tiktok.service';
 
@@ -11,7 +11,7 @@ import { TiktokService } from './services/tiktok.service';
     ConfigModule.forRoot({
       isGlobal: true,
       load: [configuration],
-      validationSchema,
+      validate,
     }),
     TelegrafModule.forRootAsync({
       imports: [ConfigModule],
