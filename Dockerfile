@@ -30,5 +30,12 @@ COPY --from=builder /usr/src/app/dist ./dist
 # Указываем порт для Koyeb healthchecks
 EXPOSE 3000
 
+# Проверка работоспособности через health-check эндпоинт
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD wget --no-verbose --tries=1 --spider http://localhost:3000/ || exit 1
+
+# Запускаем от непривилегированного пользователя (есть в образе node:alpine)
+USER node
+
 # Запускаем приложение
 CMD ["npm", "run", "start:prod"]
