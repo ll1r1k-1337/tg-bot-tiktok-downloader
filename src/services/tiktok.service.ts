@@ -1,33 +1,45 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
+
+const TIKWM_API_URL = 'https://www.tikwm.com/api/';
+const TIKWM_HOST = 'https://www.tikwm.com';
+const REQUEST_TIMEOUT_MS = 15000;
+
+interface TikwmResponse {
+  code: number;
+  msg?: string;
+  data?: {
+    play?: string;
+  };
+}
 
 @Injectable()
 export class TiktokService {
   private readonly logger = new Logger(TiktokService.name);
 
-  constructor(private configService: ConfigService) {}
-
   async getVideoUrl(tiktokUrl: string): Promise<string | null> {
     try {
-      const options = {
-        method: 'POST',
-        url: 'https://www.tikwm.com/api/',
-        params: { url: tiktokUrl, hd: 1 },
-      };
+      const response = await axios.post<TikwmResponse>(
+        TIKWM_API_URL,
+        new URLSearchParams({ url: tiktokUrl, hd: '1' }),
+        { timeout: REQUEST_TIMEOUT_MS },
+      );
 
-      const response = await axios.request(options);
+      const { code, msg, data } = response.data ?? {};
 
-      if (response.data && response.data.data && response.data.data.play) {
-        // tikwm returns either a full URL or a relative path starting with /
-        const playUrl = response.data.data.play;
-        return playUrl.startsWith('/') ? `https://www.tikwm.com${playUrl}` : playUrl;
+      if (code !== 0 || !data?.play) {
+        this.logger.error(
+          `tikwm API returned an error (code=${code}, msg=${msg ?? 'n/a'})`,
+        );
+        return null;
       }
 
-      this.logger.error('Unexpected response format from API', response.data);
-      return null;
-    } catch (error: any) {
-      this.logger.error('Error fetching video from API', error.message);
+      // tikwm returns either a full URL or a relative path starting with /
+      const playUrl = data.play;
+      return playUrl.startsWith('/') ? `${TIKWM_HOST}${playUrl}` : playUrl;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Error fetching video from tikwm API: ${message}`);
       return null;
     }
   }

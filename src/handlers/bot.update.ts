@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { Update, Ctx, Start, Help, On, Message } from 'nestjs-telegraf';
 import { Context } from 'telegraf';
 import { TiktokService } from '../services/tiktok.service';
@@ -5,6 +6,8 @@ import { isValidTiktokUrl } from '../utils/validation';
 
 @Update()
 export class BotUpdate {
+  private readonly logger = new Logger(BotUpdate.name);
+
   constructor(private readonly tiktokService: TiktokService) {}
 
   @Start()
@@ -39,7 +42,10 @@ export class BotUpdate {
 
       await ctx.replyWithVideo({ url: videoUrl });
     } catch (error) {
-      console.error(error);
+      this.logger.error(
+        'Failed to send video',
+        error instanceof Error ? error.stack : String(error),
+      );
       await ctx.reply('❌ Произошла непредвиденная ошибка при отправке видео. Попробуйте позже.');
     }
   }

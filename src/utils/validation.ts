@@ -1,9 +1,16 @@
 export function isValidTiktokUrl(url: string): boolean {
+  let parsedUrl: URL;
   try {
-    const parsedUrl = new URL(url);
-    const validDomains = ['tiktok.com', 'www.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com'];
-    return validDomains.includes(parsedUrl.hostname);
+    parsedUrl = new URL(url);
   } catch {
     return false;
   }
+
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    return false;
+  }
+
+  const host = parsedUrl.hostname.toLowerCase();
+  // Accept the apex domain and any subdomain (www., vm., vt., m., ...).
+  return host === 'tiktok.com' || host.endsWith('.tiktok.com');
 }
