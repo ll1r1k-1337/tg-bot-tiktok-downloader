@@ -1,0 +1,38 @@
+# Default values for the tiktok-bot chart.
+
+image:
+  repository: tiktok-bot
+  tag: local
+  # IfNotPresent lets the cluster use a locally built/loaded image (no registry).
+  pullPolicy: IfNotPresent
+
+# Telegram bot token. REQUIRED — provide at install time, e.g.:
+#   helm upgrade --install ... --set-string botToken=123456:ABC...
+# The deploy scripts read it from .env for you. Left empty so it is never
+# committed; the chart fails fast if it is missing.
+botToken: ""
+
+# HTTP health-check server port (also passed to the app as PORT).
+port: 3000
+
+# Value for the NODE_ENV environment variable.
+nodeEnv: production
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# Liveness/readiness probes hit GET / on the port above.
+probes:
+  initialDelaySeconds: 10
+  periodSeconds: 30
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+# Optional name overrides (rarely needed).
+nameOverride: ""
+fullnameOverride: ""
