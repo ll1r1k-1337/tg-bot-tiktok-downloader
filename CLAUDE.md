@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guidance for AI assistants (and humans) working in this repository.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Project overview
 
@@ -34,31 +34,50 @@ src/
 ├── main.ts                      # Bootstrap: creates Nest app, starts HTTP listener
 ├── app.module.ts                # Root module: ConfigModule + TelegrafModule wiring
 ├── app.controller.ts            # GET / health-check endpoint ("Bot is running")
+├── app.controller.spec.ts       # Unit test
 ├── config/
 │   ├── configuration.ts         # Maps env vars -> typed config object
+│   ├── configuration.spec.ts    # Config-wiring tests (boots ConfigModule)
 │   └── validation.ts            # zod schema + validate() for env vars
 ├── handlers/
-│   └── bot.update.ts            # Telegraf update handler: /start, /help, text msgs
+│   ├── bot.update.ts            # Telegraf update handler: /start, /help, text msgs
+│   └── bot.update.spec.ts       # Unit tests (mocked ctx + service)
 ├── services/
-│   └── tiktok.service.ts        # Calls tikwm API, returns direct video URL
+│   ├── tiktok.service.ts        # Calls tikwm API, resolves direct video URL
+│   └── tiktok.service.spec.ts   # Unit tests (axios mocked)
 └── utils/
-    └── validation.ts            # isValidTiktokUrl() URL/domain validation
+    ├── validation.ts            # isValidTiktokUrl() URL/domain validation
+    └── validation.spec.ts       # Unit tests
 ```
+
+Tests live next to the code they cover as `*.spec.ts` (Jest convention).
 
 ### How it fits together
 
 - `main.ts` boots the Nest app and calls `app.listen(PORT)`. The Telegraf bot
   starts automatically via `TelegrafModule` (long polling).
 - `app.module.ts` registers `ConfigModule` (global, loads `configuration` and
-  runs zod `validate`) and `TelegrafModule.forRootAsync` (reads `BOT_TOKEN` from
-  config). Providers: `BotUpdate` (handler) and `TiktokService`.
+  runs zod `validate`) and `TelegrafModule.forRootAsync` (reads the token via
+  `configService.getOrThrow('botToken')`). Providers: `BotUpdate` (handler) and
+  `TiktokService`. `main.ts` also calls `app.enableShutdownHooks()` so SIGTERM/
+  SIGINT stop long polling gracefully (avoids a 409 getUpdates conflict on
+  redeploy).
 - `bot.update.ts` is decorated with `@Update()`. `@Start()`/`@Help()` handle
-  commands; `@On('text')` validates the URL, shows a "downloading" status,
-  calls `TiktokService.getVideoUrl()`, then replies with `ctx.replyWithVideo()`.
-- `tiktok.service.ts` POSTs to `https://www.tikwm.com/api/` with
-  `{ url, hd: 1 }`, reads `response.data.data.play`, and prefixes the tikwm host
-  if the API returns a relative path. Returns `null` on any error (logged via
-  Nest `Logger`); the handler turns `null` into a user-friendly error message.
+  commands (replies wrapped in try/catch). `@On('text')` extracts a TikTok URL
+  from the message text or Telegram entities, applies a per-user in-flight guard,
+  shows a "downloading" status (refreshed on an interval), calls
+  `TiktokService.resolveVideo()`, then replies with `ctx.replyWithVideo()` or a
+  tailored error message.
+- `tiktok.service.ts` POSTs **form-encoded** (`URLSearchParams`) `url` to
+  `https://www.tikwm.com/api/` with a 7s timeout and up to 2 retries with backoff
+  on transient failures (timeout/network/5xx/429). It returns a discriminated
+  union `{ status: 'ok'; url } | { status: 'error'; reason }` (it never throws for
+  expected failures): an error unless `code === 0` and `data.play` is present; it
+  also rejects oversized videos (`data.size` > ~20 MB → `TOO_LARGE`) and
+  non-http(s) resolved URLs, otherwise prefixes the tikwm host if `play` is a
+  relative path. The handler maps each `reason`
+  (`RATE_LIMITED`/`TIMEOUT`/`NETWORK`/`TOO_LARGE`/`NOT_FOUND`/`UNKNOWN`) to a
+  user-facing Russian message.
 
 ## Commands
 
@@ -69,11 +88,22 @@ npm run start        # run once
 npm run build        # compile to dist/ (nest build; prebuild cleans dist)
 npm run start:prod   # run compiled output: node dist/main
 npm run lint         # ESLint with --fix over {src,apps,libs,test}/**/*.ts
+npm test             # run Jest (ts-jest) over src/**/*.spec.ts
+npm run test:watch   # Jest in watch mode
+npm run test:cov     # Jest with coverage -> coverage/
 ```
 
-> There is **no test setup** yet — `npm test` intentionally exits with an error
-> ("no test specified"). Do not assume a test runner is configured; if tests are
-> needed, set up Jest (Nest's default) first.
+Run a single test file or test case:
+
+```bash
+npx jest src/utils/validation.spec.ts      # one file (path or substring)
+npx jest validation                        # all files whose path matches "validation"
+npx jest -t "accepts the apex domain"      # one test by name (-t = name pattern)
+```
+
+Jest config is in `jest.config.js`: `ts-jest` preset, `rootDir: src`, tests
+matched by `.*\.spec\.ts$`. There is **no CI test gate** — run `npm test`
+locally before committing.
 
 ## Configuration
 
@@ -95,11 +125,12 @@ intentional. When adding a new env var:
 
 ## Docker / deployment
 
-- `Dockerfile` — multi-stage build (Node 18 Alpine): build stage runs
+- `Dockerfile` — multi-stage build (Node 22 Alpine): build stage runs
   `npm ci && npm run build`; production stage runs `npm ci --omit=dev` and
-  `npm run start:prod`. Exposes port `3000`.
-- `docker-compose.yml` — builds the image, maps `3000:3000`, loads `.env`,
-  `restart: unless-stopped`.
+  `CMD ["node", "dist/main"]` (node as PID 1 so it receives SIGTERM). Exposes
+  port `3000`.
+- `docker-compose.yml` — builds the image, maps `${PORT:-3000}:${PORT:-3000}`,
+  loads `.env`, `init: true`, `restart: unless-stopped`.
 - The project is set up for **Koyeb** deployment; the HTTP health-check endpoint
   exists primarily for platform health probes.
 
@@ -118,12 +149,16 @@ docker compose up --build      # build and run locally via Docker
   services, and the `nestjs-telegraf` decorators (`@Update`, `@Start`, `@Help`,
   `@On`, `@Ctx`, `@Message`) for bot logic. Keep API/network logic in services,
   not in the update handler.
-- **Error handling:** services should log via Nest `Logger` and return a sentinel
-  (e.g. `null`) rather than throwing for expected failures; the handler maps that
-  to a user-facing Russian message.
-- **TikTok URL validation:** `isValidTiktokUrl()` allows hosts `tiktok.com`,
-  `www.tiktok.com`, `vm.tiktok.com`, `vt.tiktok.com`. Extend this list there if
-  new short-link domains appear.
+- **Error handling:** services should log via Nest `Logger` and return a typed
+  result (a discriminated union, e.g. `{ status: 'ok' | 'error', ... }`, or a
+  sentinel) rather than throwing for expected failures; the handler maps that to a
+  user-facing Russian message.
+- **TikTok URL validation:** `isValidTiktokUrl()` parses the URL with `new URL()`,
+  requires an `http:`/`https:` protocol, and accepts the apex domain `tiktok.com`
+  or **any** subdomain (`host.endsWith('.tiktok.com')`) — so `vm.`, `vt.`, `m.`,
+  etc. all pass without a hardcoded list. This deliberately rejects look-alikes
+  like `tiktok.com.evil.com` and `faketiktok.com`; keep that guarantee (and its
+  test cases in `validation.spec.ts`) intact when changing the check.
 
 ## Git workflow
 
@@ -141,5 +176,8 @@ docker compose up --build      # build and run locally via Docker
   structure.
 - The bot relies on the **third-party public tikwm API**, which may rate-limit or
   change its response shape. The parsing in `tiktok.service.ts` expects
-  `response.data.data.play`.
-- No tests and no CI test gate currently exist.
+  `response.data.code === 0` and `response.data.data.play`.
+- Unit tests (Jest) cover `TiktokService` (axios mocked), `BotUpdate` (mocked
+  ctx + service), `isValidTiktokUrl`, and config wiring. A GitHub Actions
+  workflow (`.github/workflows/ci.yml`) runs `npm ci`, `lint:check`, `npm test`,
+  and the build on push/PR.

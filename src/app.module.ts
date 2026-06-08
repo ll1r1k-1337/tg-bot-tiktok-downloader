@@ -17,7 +17,10 @@ import { TiktokService } from './services/tiktok.service';
     TelegrafModule.forRootAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
-        token: configService.get<string>('BOT_TOKEN'),
+        // getOrThrow returns a non-nullable string and fails fast if the token
+        // is missing. Read the same camelCase key the config factory exposes
+        // (consistent with how main.ts reads 'port').
+        token: configService.getOrThrow<string>('botToken'),
       }),
       inject: [ConfigService],
     }),
