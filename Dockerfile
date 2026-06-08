@@ -1,5 +1,5 @@
 # Этап 1: Сборка
-FROM node:18-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /usr/src/app
 
@@ -16,7 +16,7 @@ COPY . .
 RUN npm run build
 
 # Этап 2: Продакшен
-FROM node:18-alpine
+FROM node:22-alpine
 
 WORKDIR /usr/src/app
 
@@ -38,5 +38,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
 # Запускаем от непривилегированного пользователя (есть в образе node:alpine)
 USER node
 
-# Запускаем приложение
-CMD ["npm", "run", "start:prod"]
+# Запускаем node напрямую, чтобы он был PID 1 и получал SIGTERM/SIGINT
+# (npm не пробрасывает сигналы в дочерний процесс, мешая graceful shutdown).
+CMD ["node", "dist/main"]

@@ -1,11 +1,11 @@
-version: '3.8'
-
 services:
   bot:
     build: .
     container_name: tg-tiktok-bot
     restart: unless-stopped
+    # tini как PID 1: пробрасывает сигналы и подбирает зомби-процессы.
+    init: true
     ports:
-      - "3000:3000"
+      - "${PORT:-3000}:${PORT:-3000}"
     env_file:
       - .env

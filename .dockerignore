@@ -1,11 +1,17 @@
 node_modules
 npm-debug.log
+*.log
 dist
+coverage
+**/*.spec.ts
 .env
 .git
 .gitignore
+.github
 README.md
+CLAUDE.md
 Dockerfile
 docker-compose.yml
 .prettierrc
 eslint.config.js
+.DS_Store
