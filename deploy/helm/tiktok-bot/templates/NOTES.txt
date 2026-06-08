@@ -1,0 +1,18 @@
+tiktok-bot deployed — release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+WARNING: this is a long-polling Telegram bot. Keep replicas at 1 — running two
+pods makes Telegram return a 409 getUpdates Conflict. The chart hard-pins
+replicas: 1 (Recreate strategy) for exactly this reason.
+
+Check rollout:
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "tiktok-bot.fullname" . }}
+
+Follow logs:
+  kubectl -n {{ .Release.Namespace }} logs -f deploy/{{ include "tiktok-bot.fullname" . }}
+
+Hit the health endpoint (optional):
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "tiktok-bot.fullname" . }} {{ .Values.port }}:{{ .Values.port }}
+  curl http://localhost:{{ .Values.port }}/
+
+Uninstall:
+  helm -n {{ .Release.Namespace }} uninstall {{ .Release.Name }}

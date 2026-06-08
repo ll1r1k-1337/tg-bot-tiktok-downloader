@@ -133,9 +133,19 @@ intentional. When adding a new env var:
   loads `.env`, `init: true`, `restart: unless-stopped`.
 - The project is set up for **Koyeb** deployment; the HTTP health-check endpoint
   exists primarily for platform health probes.
+- **Kubernetes (Helm):** `deploy/helm/tiktok-bot` is a Helm chart. The
+  one-command wrappers `deploy/deploy.sh` / `deploy/deploy.ps1` (or `make deploy`)
+  build the image, auto-detect the local cluster
+  (docker-desktop/minikube/kind/k3d), load the image, and run
+  `helm upgrade --install` — no registry needed. The Deployment is pinned to
+  **`replicas: 1` with a `Recreate` strategy**: a long-polling bot must run a
+  single instance or Telegram returns a 409 `getUpdates` conflict, so do not
+  scale it up or add an HPA. `BOT_TOKEN` is injected via a Kubernetes `Secret`.
+  See `deploy/README.md`.
 
 ```bash
-docker compose up --build      # build and run locally via Docker
+docker compose up --build      # build and run locally via Docker (compose)
+./deploy/deploy.sh             # one-command local Kubernetes deploy (Helm)
 ```
 
 ## Conventions
