@@ -143,9 +143,27 @@ intentional. When adding a new env var:
   scale it up or add an HPA. `BOT_TOKEN` is injected via a Kubernetes `Secret`.
   See `deploy/README.md`.
 
+- **pm2 (bare-metal/VPS):** `ecosystem.config.js` runs the built `dist/main.js`
+  as app `tiktok-bot`. Same single-instance constraint as the Helm chart:
+  **1 instance, `fork` mode** — never switch to `cluster` mode or raise
+  `instances`, or Telegram returns a 409 `getUpdates` conflict.
+  `kill_timeout: 10000` gives the Nest shutdown hooks time to stop long
+  polling. `.env` is picked up from the project root (`cwd: __dirname`); the
+  config sets `NODE_ENV=production`, which wins over the value in `.env`
+  (dotenv never overrides existing env vars). pm2 itself is expected to be
+  installed globally (`npm i -g pm2`) — it is deliberately **not** a project
+  dependency (it would bloat the Docker build stage). Resurrect footgun: after
+  `pm2 startup` + `pm2 save`, `pm2 stop` does NOT survive a reboot — the boot
+  script's `pm2 resurrect` restarts every app in the saved dump regardless of
+  its stopped status, which re-creates the 409 conflict if the bot moved to
+  Docker/k8s. Removing it for good takes `npm run delete:pm2` followed by
+  `pm2 save --force` (plain `pm2 save` refuses to save an empty list).
+
 ```bash
 docker compose up --build      # build and run locally via Docker (compose)
 ./deploy/deploy.sh             # one-command local Kubernetes deploy (Helm)
+npm run build && npm run start:pm2   # run under pm2 (requires global pm2)
+npm run stop:pm2               # stop the pm2-managed bot
 ```
 
 ## Conventions

@@ -12,6 +12,7 @@ README.md
 CLAUDE.md
 Dockerfile
 docker-compose.yml
+ecosystem.config.js
 .prettierrc
 eslint.config.js
 .DS_Store
