@@ -33,7 +33,7 @@ bot replies.
 src/
 ├── main.ts                      # Bootstrap: creates Nest app, starts HTTP listener
 ├── app.module.ts                # Root module: ConfigModule + TelegrafModule wiring
-├── app.controller.ts            # GET / health-check endpoint ("Bot is running")
+├── app.controller.ts            # GET / health-check endpoint (200 "Bot is running" / 503 if Telegram unreachable)
 ├── app.controller.spec.ts       # Unit test
 ├── config/
 │   ├── configuration.ts         # Maps env vars -> typed config object
@@ -44,7 +44,9 @@ src/
 │   └── bot.update.spec.ts       # Unit tests (mocked ctx + service)
 ├── services/
 │   ├── tiktok.service.ts        # Calls tikwm API, resolves direct video URL
-│   └── tiktok.service.spec.ts   # Unit tests (axios mocked)
+│   ├── tiktok.service.spec.ts   # Unit tests (axios mocked)
+│   ├── bot-health.service.ts    # Telegram getMe() heartbeat backing the liveness probe
+│   └── bot-health.service.spec.ts # Unit tests (fake timers, mocked bot)
 └── utils/
     ├── validation.ts            # isValidTiktokUrl() URL/domain validation
     └── validation.spec.ts       # Unit tests
@@ -58,10 +60,24 @@ Tests live next to the code they cover as `*.spec.ts` (Jest convention).
   starts automatically via `TelegrafModule` (long polling).
 - `app.module.ts` registers `ConfigModule` (global, loads `configuration` and
   runs zod `validate`) and `TelegrafModule.forRootAsync` (reads the token via
-  `configService.getOrThrow('botToken')`). Providers: `BotUpdate` (handler) and
-  `TiktokService`. `main.ts` also calls `app.enableShutdownHooks()` so SIGTERM/
-  SIGINT stop long polling gracefully (avoids a 409 getUpdates conflict on
-  redeploy).
+  `configService.getOrThrow('botToken')`). Providers: `BotUpdate` (handler),
+  `TiktokService`, and `BotHealthService`. `main.ts` also calls
+  `app.enableShutdownHooks()` so SIGTERM/SIGINT stop long polling gracefully
+  (avoids a 409 getUpdates conflict on redeploy).
+- `bot-health.service.ts` makes the health check *meaningful*: a background
+  heartbeat calls `bot.telegram.getMe()` (a real Telegram round-trip, raced
+  against a 10s timeout) every 30s starting at `OnApplicationBootstrap` and
+  records `lastHealthyAt`; the interval is cleared in `OnModuleDestroy`. It uses
+  a heartbeat — not user activity — because an idle bot legitimately gets no
+  updates. `app.controller.ts` GET `/` calls `BotHealthService.isHealthy()` and
+  throws `ServiceUnavailableException` (**503**) when the last successful pulse
+  is older than 90s (or no pulse landed within a 60s startup grace), so a bot
+  whose long polling has silently died (revoked token, network partition to
+  api.telegram.org) fails the Kubernetes liveness probe / Docker HEALTHCHECK and
+  the single-replica pod is restarted. Otherwise it returns `'Bot is running'`.
+  Thresholds are constants in the service; keep the 90s staleness `>=` the Helm
+  probe's `failureThreshold × periodSeconds` (currently 3 × 30s = 90s) so K8s
+  never kills the pod faster than a single transient blip can recover.
 - `bot.update.ts` is decorated with `@Update()`. `@Start()`/`@Help()` handle
   commands (replies wrapped in try/catch). `@On('text')` extracts a TikTok URL
   from the message text or Telegram entities, applies a per-user in-flight guard,

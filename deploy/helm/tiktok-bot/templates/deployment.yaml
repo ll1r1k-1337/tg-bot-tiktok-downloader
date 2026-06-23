@@ -36,6 +36,11 @@ spec:
                 secretKeyRef:
                   name: {{ include "tiktok-bot.fullname" . }}
                   key: BOT_TOKEN
+          # GET / returns 503 when the bot can no longer reach Telegram
+          # (revoked token / network partition), so a failing liveness probe
+          # restarts this single-replica pod — its only self-healing path.
+          # Keep failureThreshold × periodSeconds <= the app's 90s staleness
+          # threshold so a single transient blip does not trigger a restart.
           livenessProbe:
             httpGet:
               path: /
