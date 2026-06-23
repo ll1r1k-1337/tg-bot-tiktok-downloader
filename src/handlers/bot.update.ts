@@ -11,12 +11,21 @@ interface MessageEntity {
   url?: string;
 }
 
+// Minimum gap between two accepted requests from the same user. Caps request
+// *frequency* (the in-flight guard only caps concurrency), so a single user
+// can't drum a stream of links at tikwm even when each finishes before the next.
+const MIN_INTERVAL_MS = 3000;
+
 @Update()
 export class BotUpdate {
   private readonly logger = new Logger(BotUpdate.name);
   // Per-user in-flight guard: stops one user from triggering several concurrent
   // downloads (and hammering the tikwm API) by spamming links.
   private readonly inFlight = new Set<number>();
+  // Per-user cooldown: timestamp (ms) of each user's last accepted request, used
+  // to enforce MIN_INTERVAL_MS. Stale entries (older than the interval) are
+  // pruned on every message so this Map can't grow without bound.
+  private readonly lastRequestAt = new Map<number, number>();
 
   constructor(private readonly tiktokService: TiktokService) {}
 
@@ -47,13 +56,33 @@ export class BotUpdate {
       return;
     }
 
+    // Guard order: validate URL (above) -> per-user in-flight (concurrency) ->
+    // per-user cooldown (frequency) -> resolveVideo (global tikwm ceiling lives
+    // inside the service). In-flight is checked first so a user with a request
+    // already running gets the "still working" reply, while cooldown catches the
+    // sequential-rapid case the in-flight guard can't (it clears on completion).
+    // A missing user id (userId === undefined) skips both per-user guards but
+    // still resolves the video.
     const userId = ctx.from?.id;
+    const now = Date.now();
+    this.pruneStaleCooldowns(now);
+
     if (userId !== undefined && this.inFlight.has(userId)) {
       await ctx.reply(
         '⏳ Подождите, пожалуйста — я ещё обрабатываю предыдущее видео.',
       );
       return;
     }
+
+    if (userId !== undefined) {
+      const last = this.lastRequestAt.get(userId);
+      if (last !== undefined && now - last < MIN_INTERVAL_MS) {
+        await ctx.reply('⏳ Слишком часто — подождите несколько секунд.');
+        return;
+      }
+      this.lastRequestAt.set(userId, now);
+    }
+
     if (userId !== undefined) {
       this.inFlight.add(userId);
     }
@@ -103,6 +132,18 @@ export class BotUpdate {
     }
   }
 
+  // Drop cooldown entries older than the interval: once that much time has
+  // passed the user is no longer throttled, so the record carries no meaning and
+  // only keeps the Map from being garbage-collected. Bounds memory for one-off
+  // users who never message again.
+  private pruneStaleCooldowns(now: number) {
+    for (const [id, ts] of this.lastRequestAt) {
+      if (now - ts >= MIN_INTERVAL_MS) {
+        this.lastRequestAt.delete(id);
+      }
+    }
+  }
+
   // Real-world shares wrap the link in extra text. Pull URL candidates from
   // Telegram message entities first (exact offsets / hyperlink targets), then
   // fall back to scanning the raw text, and validate each against the
@@ -148,6 +189,8 @@ export class BotUpdate {
         return '❌ Сервис не отвечает. Пожалуйста, попробуйте позже.';
       case 'TOO_LARGE':
         return '❌ Видео слишком большое для отправки через Telegram (более 20 МБ).';
+      case 'BUSY':
+        return '⏳ Сервис сейчас занят, попробуйте через несколько секунд.';
       case 'NOT_FOUND':
       case 'UNKNOWN':
       default:

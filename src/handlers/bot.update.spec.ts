@@ -207,6 +207,61 @@ describe('BotUpdate', () => {
       resolveFirst({ status: 'ok', url: 'x' });
       await first;
     });
+
+    it('blocks a second request from the same user within the cooldown window', async () => {
+      jest.useFakeTimers();
+      try {
+        service.resolveVideo.mockResolvedValue({ status: 'ok', url: 'x' });
+        const ctx = makeCtx();
+
+        // First request completes (in-flight clears), so the second is gated by
+        // cooldown — not the in-flight guard.
+        await handler.onMessage('https://vm.tiktok.com/a', ctx as any);
+        expect(service.resolveVideo).toHaveBeenCalledTimes(1);
+
+        // Second request 1s later: still inside the 3s window -> blocked.
+        await jest.advanceTimersByTimeAsync(1000);
+        await handler.onMessage('https://vm.tiktok.com/b', ctx as any);
+        expect(repliesOf(ctx)).toContain('Слишком часто');
+        expect(service.resolveVideo).toHaveBeenCalledTimes(1);
+
+        // After the full interval has elapsed, the next request goes through.
+        await jest.advanceTimersByTimeAsync(3000);
+        await handler.onMessage('https://vm.tiktok.com/c', ctx as any);
+        expect(service.resolveVideo).toHaveBeenCalledTimes(2);
+        expect(service.resolveVideo).toHaveBeenLastCalledWith('https://vm.tiktok.com/c');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('prunes a stale cooldown entry when another user sends a request', async () => {
+      jest.useFakeTimers();
+      try {
+        service.resolveVideo.mockResolvedValue({ status: 'ok', url: 'x' });
+        const userA = makeCtx({
+          from: { id: 1 },
+          message: { text: 'https://vm.tiktok.com/a', entities: [] },
+        });
+        const userB = makeCtx({
+          from: { id: 2 },
+          message: { text: 'https://vm.tiktok.com/b', entities: [] },
+        });
+
+        await handler.onMessage('https://vm.tiktok.com/a', userA as any);
+        expect(handler['lastRequestAt'].has(1)).toBe(true);
+
+        // Let user A's entry age past the interval, then user B sends a request:
+        // the prune on B's request must evict the now-meaningless A entry.
+        await jest.advanceTimersByTimeAsync(3000);
+        await handler.onMessage('https://vm.tiktok.com/b', userB as any);
+
+        expect(handler['lastRequestAt'].has(1)).toBe(false);
+        expect(handler['lastRequestAt'].has(2)).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   describe('command handlers', () => {

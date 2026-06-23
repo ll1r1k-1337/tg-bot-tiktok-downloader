@@ -64,20 +64,27 @@ Tests live next to the code they cover as `*.spec.ts` (Jest convention).
   redeploy).
 - `bot.update.ts` is decorated with `@Update()`. `@Start()`/`@Help()` handle
   commands (replies wrapped in try/catch). `@On('text')` extracts a TikTok URL
-  from the message text or Telegram entities, applies a per-user in-flight guard,
-  shows a "downloading" status (refreshed on an interval), calls
-  `TiktokService.resolveVideo()`, then replies with `ctx.replyWithVideo()` or a
-  tailored error message.
+  from the message text or Telegram entities, then applies two per-user guards in
+  this order: **in-flight** (concurrency — one download per user at a time;
+  in-flight first so an already-running user gets "still working") then
+  **cooldown** (frequency — `MIN_INTERVAL_MS` = 3s between accepted requests,
+  tracked in a `Map<userId, timestamp>` pruned of stale entries on each message).
+  A missing user id skips both guards. It then shows a "downloading" status
+  (refreshed on an interval), calls `TiktokService.resolveVideo()`, and replies
+  with `ctx.replyWithVideo()` or a tailored error message.
 - `tiktok.service.ts` POSTs **form-encoded** (`URLSearchParams`) `url` to
   `https://www.tikwm.com/api/` with a 7s timeout and up to 2 retries with backoff
   on transient failures (timeout/network/5xx/429). It returns a discriminated
   union `{ status: 'ok'; url } | { status: 'error'; reason }` (it never throws for
-  expected failures): an error unless `code === 0` and `data.play` is present; it
-  also rejects oversized videos (`data.size` > ~20 MB → `TOO_LARGE`) and
-  non-http(s) resolved URLs, otherwise prefixes the tikwm host if `play` is a
-  relative path. The handler maps each `reason`
-  (`RATE_LIMITED`/`TIMEOUT`/`NETWORK`/`TOO_LARGE`/`NOT_FOUND`/`UNKNOWN`) to a
-  user-facing Russian message.
+  expected failures). A global in-memory concurrency cap (`MAX_CONCURRENT` = 4,
+  guarded by an `inFlightCount` counter) protects the shared tikwm IP: once the
+  ceiling is reached `resolveVideo` fails fast with `BUSY` **without** calling
+  axios (no queueing). Otherwise it returns an error unless `code === 0` and
+  `data.play` is present; it also rejects oversized videos (`data.size` > ~20 MB →
+  `TOO_LARGE`) and non-http(s) resolved URLs, otherwise prefixes the tikwm host if
+  `play` is a relative path. The handler maps each `reason`
+  (`RATE_LIMITED`/`TIMEOUT`/`NETWORK`/`TOO_LARGE`/`BUSY`/`NOT_FOUND`/`UNKNOWN`) to
+  a user-facing Russian message.
 
 ## Commands
 
