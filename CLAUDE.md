@@ -75,7 +75,12 @@ Tests live next to the code they cover as `*.spec.ts` (Jest convention).
   expected failures): an error unless `code === 0` and `data.play` is present; it
   also rejects oversized videos (`data.size` > ~20 MB → `TOO_LARGE`) and
   non-http(s) resolved URLs, otherwise prefixes the tikwm host if `play` is a
-  relative path. The handler maps each `reason`
+  relative path. After prefixing, it also restricts the resolved URL's host to a
+  CDN allow-list (`isAllowedPlayHost` in `src/utils/validation.ts`, same
+  anti-look-alike host check as `isValidTiktokUrl`) so a spoofed tikwm response
+  can't make the bot relay an arbitrary domain via `replyWithVideo`; an
+  off-list host → `UNKNOWN` (only the host is logged, to spot a missing CDN).
+  The handler maps each `reason`
   (`RATE_LIMITED`/`TIMEOUT`/`NETWORK`/`TOO_LARGE`/`NOT_FOUND`/`UNKNOWN`) to a
   user-facing Russian message.
 
