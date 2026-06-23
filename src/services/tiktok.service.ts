@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import axios, { AxiosResponse } from 'axios';
+import { CircuitBreaker } from './circuit-breaker';
 
 const TIKWM_API_URL = 'https://www.tikwm.com/api/';
 const TIKWM_HOST = 'https://www.tikwm.com';
@@ -8,6 +9,10 @@ const MAX_RETRIES = 2;
 const RETRY_BACKOFF_MS = [300, 900];
 // Telegram refuses to download files larger than ~20 MB when sending by URL.
 const TELEGRAM_URL_SIZE_LIMIT = 20 * 1024 * 1024;
+// Trip the breaker after this many consecutive infrastructure failures, then
+// keep it OPEN for this long before admitting a single probe request.
+const BREAKER_FAILURE_THRESHOLD = 5;
+const BREAKER_COOLDOWN_MS = 30_000;
 
 export type VideoFailureReason =
   | 'RATE_LIMITED'
@@ -15,6 +20,7 @@ export type VideoFailureReason =
   | 'TOO_LARGE'
   | 'TIMEOUT'
   | 'NETWORK'
+  | 'SERVICE_UNAVAILABLE'
   | 'UNKNOWN';
 
 export type GetVideoResult =
@@ -33,16 +39,53 @@ interface TikwmResponse {
 @Injectable()
 export class TiktokService {
   private readonly logger = new Logger(TiktokService.name);
+  // In-memory circuit breaker around the tikwm dependency. An instance field
+  // (not a module singleton) so it matches Nest's default singleton-per-process
+  // scope — correct under the single-replica mandate — and stays isolated
+  // between unit tests that each `new TiktokService()`.
+  private readonly breaker = new CircuitBreaker({
+    failureThreshold: BREAKER_FAILURE_THRESHOLD,
+    cooldownMs: BREAKER_COOLDOWN_MS,
+  });
 
   async resolveVideo(tiktokUrl: string): Promise<GetVideoResult> {
+    // Short-circuit while the breaker is OPEN: skip axios entirely so a tikwm
+    // outage doesn't cost every user up to 7s × 3 attempts. This is not itself
+    // a new failure, so we record nothing here.
+    if (!this.breaker.canRequest()) {
+      this.logger.warn('tikwm circuit breaker is OPEN — short-circuiting');
+      return { status: 'error', reason: 'SERVICE_UNAVAILABLE' };
+    }
+
     let response: AxiosResponse<TikwmResponse>;
     try {
       response = await this.requestWithRetry(tiktokUrl);
     } catch (error) {
+      // Thrown transport errors (timeout/network/5xx/429) are infrastructure
+      // failures — count them toward tripping the breaker.
+      this.breaker.onFailure();
       return { status: 'error', reason: this.classifyRequestError(error) };
     }
 
-    const { code, msg, data } = response.data ?? {};
+    // A Cloudflare challenge (or any proxy hiccup) returns HTML / a non-JSON
+    // body with HTTP 200, so axios doesn't throw. Detect it by the absence of a
+    // numeric `code`: that is a service failure, NOT a missing video. Treating
+    // it as NOT_FOUND would mislead users with "video deleted / private".
+    if (!this.isTikwmJson(response.data)) {
+      this.logger.error(
+        // Log only the shape/headers, never the body (could be a full HTML page).
+        `tikwm returned a non-JSON response (type=${typeof response.data}, ` +
+          `content-type=${response.headers?.['content-type'] ?? 'n/a'})`,
+      );
+      this.breaker.onFailure();
+      return { status: 'error', reason: 'SERVICE_UNAVAILABLE' };
+    }
+
+    // The service answered with a well-formed JSON body — the dependency is
+    // healthy regardless of the application-level outcome below.
+    this.breaker.onSuccess();
+
+    const { code, msg, data } = response.data;
 
     if (code !== 0 || !data?.play) {
       this.logger.error(
@@ -120,6 +163,17 @@ export class TiktokService {
     if (status !== undefined && status >= 500) return 'NETWORK';
     if (status === undefined && typeof error?.code === 'string') return 'NETWORK';
     return 'UNKNOWN';
+  }
+
+  // A genuine tikwm JSON response is an object carrying a numeric `code`.
+  // A string/HTML body (Cloudflare challenge, error page) or a missing/empty
+  // body fails this check and is treated as a service failure, not NOT_FOUND.
+  private isTikwmJson(data: unknown): data is TikwmResponse {
+    return (
+      typeof data === 'object' &&
+      data !== null &&
+      typeof (data as { code?: unknown }).code === 'number'
+    );
   }
 
   private classifyApiError(msg?: string): VideoFailureReason {

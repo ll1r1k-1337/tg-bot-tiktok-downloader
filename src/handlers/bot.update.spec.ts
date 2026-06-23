@@ -161,6 +161,7 @@ describe('BotUpdate', () => {
       ['TIMEOUT', 'не отвечает'],
       ['NETWORK', 'не отвечает'],
       ['TOO_LARGE', 'слишком большое'],
+      ['SERVICE_UNAVAILABLE', 'временно недоступен'],
       ['NOT_FOUND', 'удалено'],
       ['UNKNOWN', 'удалено'],
     ])('maps failure %s to a tailored message', async (reason, fragment) => {

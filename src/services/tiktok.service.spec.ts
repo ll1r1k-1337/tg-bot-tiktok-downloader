@@ -81,10 +81,20 @@ describe('TiktokService', () => {
     });
   });
 
-  it('returns NOT_FOUND when the response body is empty', async () => {
+  it('returns SERVICE_UNAVAILABLE when the response body is empty (no numeric code)', async () => {
     mockedAxios.post.mockResolvedValue({});
 
-    await expect(service.resolveVideo('https://vm.tiktok.com/x')).resolves.toEqual({ status: 'error', reason: 'NOT_FOUND',
+    await expect(service.resolveVideo('https://vm.tiktok.com/x')).resolves.toEqual({ status: 'error', reason: 'SERVICE_UNAVAILABLE',
+    });
+  });
+
+  it('returns SERVICE_UNAVAILABLE for an HTML / non-JSON body (Cloudflare challenge), not NOT_FOUND', async () => {
+    mockedAxios.post.mockResolvedValue({
+      data: '<!DOCTYPE html><html><body>Just a moment...</body></html>',
+      headers: { 'content-type': 'text/html' },
+    });
+
+    await expect(service.resolveVideo('https://vm.tiktok.com/x')).resolves.toEqual({ status: 'error', reason: 'SERVICE_UNAVAILABLE',
     });
   });
 
@@ -203,6 +213,93 @@ describe('TiktokService', () => {
       await expect(promise).resolves.toEqual({ status: 'ok', url: 'https://cdn.tikwm.com/v.mp4',
       });
       expect(mockedAxios.post).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('circuit breaker', () => {
+    const htmlResponse = {
+      data: '<!DOCTYPE html>Just a moment...',
+      headers: { 'content-type': 'text/html' },
+    };
+    const okResponse = {
+      data: { code: 0, data: { play: 'https://cdn.tikwm.com/v.mp4' } },
+    };
+
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    // Drive N back-to-back infrastructure failures (HTML bodies: HTTP 200, so
+    // no retry backoff to juggle) to trip the breaker OPEN.
+    async function failNTimes(n: number) {
+      mockedAxios.post.mockResolvedValue(htmlResponse);
+      for (let i = 0; i < n; i++) {
+        await service.resolveVideo('https://vm.tiktok.com/x');
+      }
+    }
+
+    it('opens after 5 consecutive failures and short-circuits without calling axios', async () => {
+      await failNTimes(5);
+      expect(mockedAxios.post).toHaveBeenCalledTimes(5);
+
+      mockedAxios.post.mockClear();
+      // 6th request: breaker is OPEN, so axios must NOT be called.
+      await expect(
+        service.resolveVideo('https://vm.tiktok.com/x'),
+      ).resolves.toEqual({ status: 'error', reason: 'SERVICE_UNAVAILABLE' });
+      expect(mockedAxios.post).not.toHaveBeenCalled();
+    });
+
+    it('recovers after the cooldown: HALF_OPEN probe succeeds and closes the breaker', async () => {
+      await failNTimes(5);
+      mockedAxios.post.mockClear();
+
+      // Still OPEN before the cooldown elapses — no axios call.
+      await service.resolveVideo('https://vm.tiktok.com/x');
+      expect(mockedAxios.post).not.toHaveBeenCalled();
+
+      // After the 30s cooldown a single probe is admitted (HALF_OPEN).
+      jest.advanceTimersByTime(30_000);
+      mockedAxios.post.mockResolvedValue(okResponse);
+      await expect(
+        service.resolveVideo('https://vm.tiktok.com/x'),
+      ).resolves.toEqual({ status: 'ok', url: 'https://cdn.tikwm.com/v.mp4' });
+      expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+
+      // Probe succeeded → CLOSED again: subsequent requests flow normally.
+      mockedAxios.post.mockClear();
+      await service.resolveVideo('https://vm.tiktok.com/x');
+      expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+    });
+
+    it('re-opens when the HALF_OPEN probe fails', async () => {
+      await failNTimes(5);
+      jest.advanceTimersByTime(30_000);
+      mockedAxios.post.mockClear();
+
+      // Probe is admitted but fails again → straight back to OPEN.
+      mockedAxios.post.mockResolvedValue(htmlResponse);
+      await service.resolveVideo('https://vm.tiktok.com/x');
+      expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+
+      mockedAxios.post.mockClear();
+      await expect(
+        service.resolveVideo('https://vm.tiktok.com/x'),
+      ).resolves.toEqual({ status: 'error', reason: 'SERVICE_UNAVAILABLE' });
+      expect(mockedAxios.post).not.toHaveBeenCalled();
+    });
+
+    it('does NOT open on valid application-level NOT_FOUND responses', async () => {
+      mockedAxios.post.mockResolvedValue({
+        data: { code: -1, msg: 'Url parsing is failed.' },
+      });
+
+      for (let i = 0; i < 10; i++) {
+        await expect(
+          service.resolveVideo('https://vm.tiktok.com/x'),
+        ).resolves.toEqual({ status: 'error', reason: 'NOT_FOUND' });
+      }
+      // Every request reached axios — a valid JSON answer never trips the breaker.
+      expect(mockedAxios.post).toHaveBeenCalledTimes(10);
     });
   });
 });
