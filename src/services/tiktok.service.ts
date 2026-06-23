@@ -6,6 +6,21 @@ const TIKWM_HOST = 'https://www.tikwm.com';
 const REQUEST_TIMEOUT_MS = 7000;
 const MAX_RETRIES = 2;
 const RETRY_BACKOFF_MS = [300, 900];
+// Transport-level error codes (axios/Node) we treat as transient network
+// failures worth a retry. Anything else with a string `code` (e.g.
+// ERR_BAD_OPTION, ERR_FR_TOO_MANY_REDIRECTS) is a definitive client error and
+// must not be retried.
+const NETWORK_ERROR_CODES = new Set([
+  'ECONNABORTED', // axios timeout
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ETIMEDOUT',
+  'EPIPE',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+]);
 // Telegram refuses to download files larger than ~20 MB when sending by URL.
 const TELEGRAM_URL_SIZE_LIMIT = 20 * 1024 * 1024;
 
@@ -66,7 +81,11 @@ export class TiktokService {
     // Defense-in-depth: only relay http(s) URLs from the third-party API to
     // Telegram, never something like data:/javascript:/ftp:.
     if (!this.isHttpUrl(playUrl)) {
-      this.logger.error(`tikwm returned a non-http(s) play URL: ${playUrl}`);
+      // Log only the host, never the full URL: play links can carry signed
+      // tokens / query params we don't want in logs.
+      this.logger.error(
+        `tikwm returned a non-http(s) play URL (host=${this.hostOf(playUrl)})`,
+      );
       return { status: 'error', reason: 'UNKNOWN' };
     }
 
@@ -100,13 +119,13 @@ export class TiktokService {
   }
 
   // Retry only on transport-level transients (timeout, network, 5xx, 429).
-  // Never retry application-level tikwm errors (a non-zero code is definitive).
+  // Never retry application-level tikwm errors (a non-zero code is definitive)
+  // nor definitive client-side errors (4xx, non-network error codes).
   private isTransient(error: any): boolean {
     if (!error) return false;
-    if (error.code === 'ECONNABORTED') return true;
     const status = error.response?.status;
     if (status !== undefined) return status >= 500 || status === 429;
-    return typeof error.code === 'string';
+    return typeof error.code === 'string' && NETWORK_ERROR_CODES.has(error.code);
   }
 
   private classifyRequestError(error: any): VideoFailureReason {
@@ -118,7 +137,13 @@ export class TiktokService {
     if (error?.code === 'ECONNABORTED') return 'TIMEOUT';
     if (status === 429) return 'RATE_LIMITED';
     if (status !== undefined && status >= 500) return 'NETWORK';
-    if (status === undefined && typeof error?.code === 'string') return 'NETWORK';
+    if (
+      status === undefined &&
+      typeof error?.code === 'string' &&
+      NETWORK_ERROR_CODES.has(error.code)
+    ) {
+      return 'NETWORK';
+    }
     return 'UNKNOWN';
   }
 
@@ -134,6 +159,15 @@ export class TiktokService {
       return protocol === 'http:' || protocol === 'https:';
     } catch {
       return false;
+    }
+  }
+
+  // Best-effort host for logging without leaking the full URL (path/query).
+  private hostOf(url: string): string {
+    try {
+      return new URL(url).host || '[no-host]';
+    } catch {
+      return '[unparseable]';
     }
   }
 

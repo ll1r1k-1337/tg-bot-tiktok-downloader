@@ -29,7 +29,7 @@
   },
   "homepage": "https://github.com/ll1r1k-1337/tg-bot-tiktok-downloader#readme",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.16",
@@ -37,8 +37,6 @@
     "@nestjs/core": "^11.1.16",
     "@nestjs/platform-express": "^11.1.16",
     "axios": "^1.13.6",
-    "class-transformer": "^0.5.1",
-    "class-validator": "^0.15.1",
     "dotenv": "^17.3.1",
     "nestjs-telegraf": "^2.9.1",
     "reflect-metadata": "^0.2.2",

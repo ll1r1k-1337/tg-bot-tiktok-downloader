@@ -1,4 +1,4 @@
-import { isValidTiktokUrl } from './validation';
+import { isValidTiktokUrl, extractTiktokUrl } from './validation';
 
 describe('isValidTiktokUrl', () => {
   it('accepts the apex domain', () => {
@@ -59,5 +59,61 @@ describe('isValidTiktokUrl', () => {
     'https://tiktok.com.evil.com./video',
   ])('rejects look-alike host %s', (url) => {
     expect(isValidTiktokUrl(url)).toBe(false);
+  });
+});
+
+describe('extractTiktokUrl', () => {
+  it('returns null when there is no URL', () => {
+    expect(extractTiktokUrl('просто текст')).toBeNull();
+  });
+
+  it('returns null for a non-string input', () => {
+    expect(extractTiktokUrl(undefined as any)).toBeNull();
+  });
+
+  it('extracts a bare URL', () => {
+    expect(extractTiktokUrl('https://vm.tiktok.com/abc')).toBe(
+      'https://vm.tiktok.com/abc',
+    );
+  });
+
+  it('extracts a URL surrounded by other text', () => {
+    expect(extractTiktokUrl('смотри https://vm.tiktok.com/abc круто')).toBe(
+      'https://vm.tiktok.com/abc',
+    );
+  });
+
+  it('strips trailing punctuation from a raw-text match', () => {
+    expect(extractTiktokUrl('смотри https://vm.tiktok.com/abc).')).toBe(
+      'https://vm.tiktok.com/abc',
+    );
+  });
+
+  it('prefers a clean "url" entity over the greedy raw-text scan', () => {
+    const link = 'https://vm.tiktok.com/abc';
+    const text = `(${link})`;
+    const entities = [
+      { type: 'url', offset: text.indexOf(link), length: link.length },
+    ];
+    expect(extractTiktokUrl(text, entities)).toBe(link);
+  });
+
+  it('extracts a hyperlink target from a "text_link" entity', () => {
+    const entities = [
+      { type: 'text_link', offset: 0, length: 4, url: 'https://vm.tiktok.com/abc' },
+    ];
+    expect(extractTiktokUrl('клик', entities)).toBe('https://vm.tiktok.com/abc');
+  });
+
+  it('rejects a look-alike domain embedded in text (does not treat it as valid)', () => {
+    expect(
+      extractTiktokUrl('смотри https://tiktok.com.evil.com/abc видео'),
+    ).toBeNull();
+  });
+
+  it('skips a non-TikTok URL and picks a later valid TikTok URL', () => {
+    expect(
+      extractTiktokUrl('https://example.com/x и https://vm.tiktok.com/abc'),
+    ).toBe('https://vm.tiktok.com/abc');
   });
 });
