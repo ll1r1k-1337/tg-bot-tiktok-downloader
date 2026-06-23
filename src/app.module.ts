@@ -6,6 +6,7 @@ import { validate } from './config/validation';
 import { AppController } from './app.controller';
 import { BotUpdate } from './handlers/bot.update';
 import { TiktokService } from './services/tiktok.service';
+import { BotHealthService } from './services/bot-health.service';
 
 @Module({
   imports: [
@@ -26,6 +27,6 @@ import { TiktokService } from './services/tiktok.service';
     }),
   ],
   controllers: [AppController],
-  providers: [BotUpdate, TiktokService],
+  providers: [BotUpdate, TiktokService, BotHealthService],
 })
 export class AppModule {}
