@@ -22,10 +22,9 @@ bot replies.
 - **Framework:** [NestJS](https://nestjs.com) v11
 - **Telegram:** `telegraf` v4 via `nestjs-telegraf`
 - **HTTP client:** `axios`
-- **Config validation:** `zod` (note: `class-validator`/`class-transformer` are
-  installed but config validation uses zod)
+- **Config validation:** `zod`
 - **Lint/format:** ESLint (flat config) + Prettier
-- **Runtime:** Node.js >= 18
+- **Runtime:** Node.js >= 22 (matches `engines`, the Docker base image, and CI)
 
 ## Project structure
 
@@ -46,7 +45,7 @@ src/
 │   ├── tiktok.service.ts        # Calls tikwm API, resolves direct video URL
 │   └── tiktok.service.spec.ts   # Unit tests (axios mocked)
 └── utils/
-    ├── validation.ts            # isValidTiktokUrl() URL/domain validation
+    ├── validation.ts            # isValidTiktokUrl() + extractTiktokUrl() (pure URL parsing/validation)
     └── validation.spec.ts       # Unit tests
 ```
 
@@ -63,11 +62,13 @@ Tests live next to the code they cover as `*.spec.ts` (Jest convention).
   SIGINT stop long polling gracefully (avoids a 409 getUpdates conflict on
   redeploy).
 - `bot.update.ts` is decorated with `@Update()`. `@Start()`/`@Help()` handle
-  commands (replies wrapped in try/catch). `@On('text')` extracts a TikTok URL
-  from the message text or Telegram entities, applies a per-user in-flight guard,
-  shows a "downloading" status (refreshed on an interval), calls
-  `TiktokService.resolveVideo()`, then replies with `ctx.replyWithVideo()` or a
-  tailored error message.
+  commands (replies go through `safeReply`, which logs+swallows send errors).
+  `@On('text')` extracts a TikTok URL via `extractTiktokUrl()` (pure helper in
+  `utils/validation.ts`) from the message text or Telegram entities, applies a
+  per-user in-flight guard, shows a "downloading" status (refreshed on an
+  interval), calls `TiktokService.resolveVideo()`, then replies with
+  `ctx.replyWithVideo()` or a tailored error message. The early-exit replies
+  (invalid URL / in-flight) also go through `safeReply`.
 - `tiktok.service.ts` POSTs **form-encoded** (`URLSearchParams`) `url` to
   `https://www.tikwm.com/api/` with a 7s timeout and up to 2 retries with backoff
   on transient failures (timeout/network/5xx/429). It returns a discriminated

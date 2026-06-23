@@ -140,6 +140,46 @@ describe('TiktokService', () => {
     expect(mockedAxios.post).toHaveBeenCalledTimes(1);
   });
 
+  it('does not retry a 4xx response and returns UNKNOWN', async () => {
+    mockedAxios.post.mockRejectedValue({
+      response: { status: 404 },
+      message: 'Not Found',
+    });
+
+    await expect(service.resolveVideo('https://vm.tiktok.com/x')).resolves.toEqual({
+      status: 'error',
+      reason: 'UNKNOWN',
+    });
+    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry a non-network error code and returns UNKNOWN', async () => {
+    mockedAxios.post.mockRejectedValue({
+      code: 'ERR_BAD_OPTION',
+      message: 'bad option',
+    });
+
+    await expect(service.resolveVideo('https://vm.tiktok.com/x')).resolves.toEqual({
+      status: 'error',
+      reason: 'UNKNOWN',
+    });
+    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows a video whose size is exactly at the Telegram URL limit', async () => {
+    mockedAxios.post.mockResolvedValue({
+      data: {
+        code: 0,
+        data: { play: 'https://cdn.tikwm.com/edge.mp4', size: 20 * 1024 * 1024 },
+      },
+    });
+
+    await expect(service.resolveVideo('https://vm.tiktok.com/x')).resolves.toEqual({
+      status: 'ok',
+      url: 'https://cdn.tikwm.com/edge.mp4',
+    });
+  });
+
   describe('transient failures (fake timers)', () => {
     beforeEach(() => jest.useFakeTimers());
     afterEach(() => jest.useRealTimers());

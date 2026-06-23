@@ -2,14 +2,7 @@ import { Logger } from '@nestjs/common';
 import { Update, Ctx, Start, Help, On, Message } from 'nestjs-telegraf';
 import { Context } from 'telegraf';
 import { TiktokService, VideoFailureReason } from '../services/tiktok.service';
-import { isValidTiktokUrl } from '../utils/validation';
-
-interface MessageEntity {
-  type: string;
-  offset: number;
-  length: number;
-  url?: string;
-}
+import { extractTiktokUrl, MessageEntityLike } from '../utils/validation';
 
 @Update()
 export class BotUpdate {
@@ -40,17 +33,26 @@ export class BotUpdate {
 
   @On('text')
   async onMessage(@Message('text') text: string, @Ctx() ctx: Context) {
-    const url = this.extractTiktokUrl(text, ctx);
+    const message = ctx.message as
+      | { entities?: MessageEntityLike[] }
+      | undefined;
+    const url = extractTiktokUrl(text, message?.entities);
 
     if (!url) {
-      await ctx.reply('❌ Пожалуйста, отправьте корректную ссылку на TikTok.');
+      await this.safeReply(
+        ctx,
+        '❌ Пожалуйста, отправьте корректную ссылку на TikTok.',
+        'invalid-url',
+      );
       return;
     }
 
     const userId = ctx.from?.id;
     if (userId !== undefined && this.inFlight.has(userId)) {
-      await ctx.reply(
+      await this.safeReply(
+        ctx,
         '⏳ Подождите, пожалуйста — я ещё обрабатываю предыдущее видео.',
+        'in-flight',
       );
       return;
     }
@@ -101,42 +103,6 @@ export class BotUpdate {
         error instanceof Error ? error.stack : String(error),
       );
     }
-  }
-
-  // Real-world shares wrap the link in extra text. Pull URL candidates from
-  // Telegram message entities first (exact offsets / hyperlink targets), then
-  // fall back to scanning the raw text, and validate each against the
-  // anti-look-alike check. Only the first valid TikTok URL is used.
-  private extractTiktokUrl(text: string, ctx: Context): string | null {
-    const safeText = typeof text === 'string' ? text : '';
-    const candidates: string[] = [];
-
-    const message = ctx.message as { entities?: MessageEntity[] } | undefined;
-    for (const entity of message?.entities ?? []) {
-      if (entity.type === 'url') {
-        candidates.push(
-          safeText.slice(entity.offset, entity.offset + entity.length),
-        );
-      } else if (entity.type === 'text_link' && entity.url) {
-        candidates.push(entity.url);
-      }
-    }
-
-    const matches = safeText.match(/https?:\/\/[^\s]+/g);
-    if (matches) {
-      // Strip trailing punctuation the greedy scan may have swallowed
-      // (e.g. "...abc)." or "...abc,"). Entity candidates above are already
-      // clean, so this only touches raw-text matches.
-      candidates.push(...matches.map((m) => m.replace(/[).,!?;:'"\]]+$/, '')));
-    }
-    candidates.push(safeText.trim());
-
-    for (const candidate of candidates) {
-      if (isValidTiktokUrl(candidate)) {
-        return candidate;
-      }
-    }
-    return null;
   }
 
   private failureMessage(reason: VideoFailureReason): string {

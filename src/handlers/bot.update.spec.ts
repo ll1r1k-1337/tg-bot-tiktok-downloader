@@ -46,6 +46,19 @@ describe('BotUpdate', () => {
       expect(service.resolveVideo).not.toHaveBeenCalled();
     });
 
+    it('does not throw when the "invalid url" reply itself fails', async () => {
+      const ctx = makeCtx({
+        message: { text: 'просто текст', entities: [] },
+        reply: jest.fn().mockRejectedValue(new Error('blocked')),
+      });
+
+      await expect(
+        handler.onMessage('просто текст', ctx as any),
+      ).resolves.toBeUndefined();
+      expect(service.resolveVideo).not.toHaveBeenCalled();
+      expect(loggerError).toHaveBeenCalled();
+    });
+
     it('resolves a bare URL and sends the video', async () => {
       service.resolveVideo.mockResolvedValue({ status: 'ok', url: 'https://cdn/x.mp4' });
       const ctx = makeCtx({
