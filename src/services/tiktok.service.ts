@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import axios, { AxiosResponse } from 'axios';
+import { isAllowedPlayHost } from '../utils/validation';
 
 const TIKWM_API_URL = 'https://www.tikwm.com/api/';
 const TIKWM_HOST = 'https://www.tikwm.com';
@@ -67,6 +68,18 @@ export class TiktokService {
     // Telegram, never something like data:/javascript:/ftp:.
     if (!this.isHttpUrl(playUrl)) {
       this.logger.error(`tikwm returned a non-http(s) play URL: ${playUrl}`);
+      return { status: 'error', reason: 'UNKNOWN' };
+    }
+
+    // Restrict the host to a known allow-list of tikwm/TikTok CDNs. A spoofed
+    // tikwm response could otherwise point data.play at an arbitrary domain,
+    // which the bot would relay via replyWithVideo under its trusted name. The
+    // playUrl is already http(s) here, so new URL() below cannot throw; log only
+    // the host (never the full URL) so a legitimate missing CDN can be added.
+    if (!isAllowedPlayHost(playUrl)) {
+      this.logger.warn(
+        `tikwm play URL host not in allow-list: ${new URL(playUrl).hostname}`,
+      );
       return { status: 'error', reason: 'UNKNOWN' };
     }
 

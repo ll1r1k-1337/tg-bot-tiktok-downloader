@@ -132,6 +132,33 @@ describe('TiktokService', () => {
     });
   });
 
+  it('accepts a play URL on a trusted non-tikwm CDN host', async () => {
+    mockedAxios.post.mockResolvedValue({
+      data: { code: 0, data: { play: 'https://v.tiktokcdn.com/video.mp4' } },
+    });
+
+    await expect(service.resolveVideo('https://vm.tiktok.com/x')).resolves.toEqual({ status: 'ok', url: 'https://v.tiktokcdn.com/video.mp4',
+    });
+  });
+
+  it('rejects a play URL on a host outside the allow-list as UNKNOWN', async () => {
+    mockedAxios.post.mockResolvedValue({
+      data: { code: 0, data: { play: 'https://evil.com/video.mp4' } },
+    });
+
+    await expect(service.resolveVideo('https://vm.tiktok.com/x')).resolves.toEqual({ status: 'error', reason: 'UNKNOWN',
+    });
+  });
+
+  it('rejects a look-alike play host (tikwm.com.evil.com) as UNKNOWN', async () => {
+    mockedAxios.post.mockResolvedValue({
+      data: { code: 0, data: { play: 'https://tikwm.com.evil.com/video.mp4' } },
+    });
+
+    await expect(service.resolveVideo('https://vm.tiktok.com/x')).resolves.toEqual({ status: 'error', reason: 'UNKNOWN',
+    });
+  });
+
   it('does not retry a non-transient error and returns UNKNOWN', async () => {
     mockedAxios.post.mockRejectedValue(new Error('boom'));
 
