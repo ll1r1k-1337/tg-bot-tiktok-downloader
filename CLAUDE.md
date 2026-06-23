@@ -75,9 +75,27 @@ Tests live next to the code they cover as `*.spec.ts` (Jest convention).
   expected failures): an error unless `code === 0` and `data.play` is present; it
   also rejects oversized videos (`data.size` > ~20 MB → `TOO_LARGE`) and
   non-http(s) resolved URLs, otherwise prefixes the tikwm host if `play` is a
-  relative path. The handler maps each `reason`
-  (`RATE_LIMITED`/`TIMEOUT`/`NETWORK`/`TOO_LARGE`/`NOT_FOUND`/`UNKNOWN`) to a
-  user-facing Russian message.
+  relative path. It guards the response body: a non-JSON / HTML reply (e.g. a
+  Cloudflare challenge — `typeof data !== 'object'` or no numeric `code`) is
+  treated as `SERVICE_UNAVAILABLE`, **not** `NOT_FOUND` (so users aren't told a
+  live video was "deleted"); only the response shape/content-type is logged,
+  never the body. The handler maps each `reason`
+  (`RATE_LIMITED`/`TIMEOUT`/`NETWORK`/`TOO_LARGE`/`SERVICE_UNAVAILABLE`/`NOT_FOUND`/`UNKNOWN`)
+  to a user-facing Russian message.
+- `circuit-breaker.ts` is a hand-rolled, dependency-free `CircuitBreaker`
+  (CLOSED/OPEN/HALF_OPEN) held as a per-instance field of `TiktokService`
+  (in-memory is correct under the single-replica mandate). `resolveVideo` wraps
+  the whole request path (including `requestWithRetry`) and classifies the
+  outcome **by source, not by reason**: a thrown transport error
+  (timeout/network/5xx/429) or a non-JSON body counts as an infrastructure
+  failure; a well-formed JSON answer is a success even if it is an
+  application-level `NOT_FOUND`/`RATE_LIMITED`/`TOO_LARGE`. After 5 consecutive
+  infrastructure failures the breaker trips OPEN for a 30s cooldown, during which
+  `resolveVideo` short-circuits to `SERVICE_UNAVAILABLE` **without calling axios**
+  (so a tikwm outage no longer costs every user 7s × 3). After the cooldown a
+  single HALF_OPEN probe is admitted; success → CLOSED, failure → OPEN again. The
+  OPEN→HALF_OPEN transition is computed lazily from `Date.now()` (no scheduled
+  timer), which keeps it deterministic under Jest fake timers.
 
 ## Commands
 

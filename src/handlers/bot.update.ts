@@ -148,6 +148,8 @@ export class BotUpdate {
         return '❌ Сервис не отвечает. Пожалуйста, попробуйте позже.';
       case 'TOO_LARGE':
         return '❌ Видео слишком большое для отправки через Telegram (более 20 МБ).';
+      case 'SERVICE_UNAVAILABLE':
+        return '❌ Сервис временно недоступен. Пожалуйста, попробуйте позже.';
       case 'NOT_FOUND':
       case 'UNKNOWN':
       default:
