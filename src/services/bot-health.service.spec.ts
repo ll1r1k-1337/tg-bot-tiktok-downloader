@@ -42,6 +42,23 @@ describe('BotHealthService', () => {
     expect(service.isHealthy()).toBe(false);
   });
 
+  it('reports unhealthy within the grace window once the first pulse has failed', async () => {
+    jest.useFakeTimers();
+    const getMe = jest.fn().mockRejectedValue(new Error('401: Unauthorized'));
+    const { service } = makeService(getMe);
+
+    service.onApplicationBootstrap();
+    // Let the immediate pulse settle (reject). We are still well inside the 60s
+    // startup grace, but a heartbeat has now completed without success — a
+    // revoked token must not be reported as healthy just because we booted.
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(getMe).toHaveBeenCalledTimes(1);
+    expect(service.isHealthy()).toBe(false);
+
+    service.onModuleDestroy();
+  });
+
   it('becomes healthy after a successful heartbeat and stale afterwards', async () => {
     jest.useFakeTimers();
     const getMe = jest.fn().mockResolvedValue({ id: 1, is_bot: true });

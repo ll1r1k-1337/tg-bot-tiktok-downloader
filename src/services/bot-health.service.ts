@@ -46,6 +46,12 @@ export class BotHealthService
   // that can never reach Telegram (e.g. revoked token) does not look healthy
   // just because it booted recently.
   private lastHealthyAt = 0;
+  // Becomes true once any heartbeat has actually completed (settled). While
+  // lastHealthyAt is still 0 this distinguishes "the first pulse is still in
+  // flight" (legitimately within the startup grace) from "a pulse already
+  // completed and failed" (e.g. a revoked token) — the latter is positive
+  // evidence of a problem, so we must not keep reporting healthy.
+  private hasCompletedHeartbeat = false;
   private timer?: ReturnType<typeof setInterval>;
 
   constructor(@InjectBot() private readonly bot: Telegraf) {}
@@ -76,7 +82,12 @@ export class BotHealthService
   isHealthy(): boolean {
     const now = Date.now();
     if (this.lastHealthyAt === 0) {
-      return now - this.startedAt < STARTUP_GRACE_MS;
+      // Honour the startup grace ONLY while the first pulse may still be in
+      // flight. Once a heartbeat has completed without success, report unhealthy
+      // immediately rather than masking a known-bad handshake for the full grace.
+      return (
+        !this.hasCompletedHeartbeat && now - this.startedAt < STARTUP_GRACE_MS
+      );
     }
     return now - this.lastHealthyAt < STALE_THRESHOLD_MS;
   }
@@ -94,6 +105,9 @@ export class BotHealthService
           error instanceof Error ? error.message : String(error)
         }`,
       );
+    } finally {
+      // A pulse has now settled (success or failure) — drop the startup grace.
+      this.hasCompletedHeartbeat = true;
     }
   }
 
@@ -105,6 +119,10 @@ export class BotHealthService
         () => reject(new Error(`getMe timed out after ${ms}ms`)),
         ms,
       );
+      // Mirror the heartbeat interval's unref: a per-pulse timer must not keep
+      // the event loop alive at shutdown, or a SIGTERM during an in-flight pulse
+      // would delay container exit and widen the 409 getUpdates conflict window.
+      timer.unref?.();
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
   }

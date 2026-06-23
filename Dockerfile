@@ -32,7 +32,10 @@ EXPOSE 3000
 
 # Проверка работоспособности через health-check эндпоинт.
 # GET / отвечает 503, если бот потерял связь с Telegram (отозван токен /
-# сетевой раздел), что помечает контейнер unhealthy для авто-рестарта.
+# сетевой раздел). На Kubernetes/Koyeb это проваливает liveness-пробу и
+# перезапускает под; под голым `docker compose` (restart: unless-stopped)
+# HEALTHCHECK лишь помечает контейнер unhealthy в `docker ps` — авто-рестарта
+# по статусу здоровья нет (только по выходу процесса).
 # Используем тот же порт, что и приложение (PORT), с дефолтом 3000.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider "http://localhost:${PORT:-3000}/" || exit 1
