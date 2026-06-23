@@ -8,6 +8,12 @@ const MAX_RETRIES = 2;
 const RETRY_BACKOFF_MS = [300, 900];
 // Telegram refuses to download files larger than ~20 MB when sending by URL.
 const TELEGRAM_URL_SIZE_LIMIT = 20 * 1024 * 1024;
+// Global ceiling on concurrent tikwm calls. A single bot instance shares one
+// outbound IP, so a burst of users (each retried up to 3x) can hammer the
+// public tikwm API and get the IP banned, taking the service down for everyone.
+// When the ceiling is reached we fail fast with BUSY rather than queueing — for
+// a bot, an immediate "try again" is more honest than a silently stalled reply.
+const MAX_CONCURRENT = 4;
 
 export type VideoFailureReason =
   | 'RATE_LIMITED'
@@ -15,6 +21,7 @@ export type VideoFailureReason =
   | 'TOO_LARGE'
   | 'TIMEOUT'
   | 'NETWORK'
+  | 'BUSY'
   | 'UNKNOWN';
 
 export type GetVideoResult =
@@ -33,8 +40,30 @@ interface TikwmResponse {
 @Injectable()
 export class TiktokService {
   private readonly logger = new Logger(TiktokService.name);
+  // Number of resolveVideo calls currently talking to tikwm. Guards the global
+  // MAX_CONCURRENT ceiling above. Incremented before the network work and
+  // decremented in a finally so a slot can never leak on an error path.
+  private inFlightCount = 0;
 
   async resolveVideo(tiktokUrl: string): Promise<GetVideoResult> {
+    if (this.inFlightCount >= MAX_CONCURRENT) {
+      this.logger.warn(
+        `tikwm concurrency ceiling reached (${this.inFlightCount}/${MAX_CONCURRENT}); rejecting request as BUSY`,
+      );
+      return { status: 'error', reason: 'BUSY' };
+    }
+
+    this.inFlightCount++;
+    try {
+      return await this.resolveVideoUnthrottled(tiktokUrl);
+    } finally {
+      this.inFlightCount--;
+    }
+  }
+
+  private async resolveVideoUnthrottled(
+    tiktokUrl: string,
+  ): Promise<GetVideoResult> {
     let response: AxiosResponse<TikwmResponse>;
     try {
       response = await this.requestWithRetry(tiktokUrl);

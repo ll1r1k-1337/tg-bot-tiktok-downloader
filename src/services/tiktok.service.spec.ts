@@ -140,6 +140,55 @@ describe('TiktokService', () => {
     expect(mockedAxios.post).toHaveBeenCalledTimes(1);
   });
 
+  describe('global concurrency cap', () => {
+    it('rejects with BUSY (and skips axios) once MAX_CONCURRENT calls are in flight', async () => {
+      // Hold the first 4 calls open: axios.post never resolves, so each keeps
+      // its concurrency slot. The 5th must fail fast without touching axios.
+      let releaseCount = 0;
+      const releasers: Array<(value: unknown) => void> = [];
+      mockedAxios.post.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            releaseCount++;
+            releasers.push(resolve);
+          }) as any,
+      );
+
+      const inFlight = [
+        service.resolveVideo('https://vm.tiktok.com/1'),
+        service.resolveVideo('https://vm.tiktok.com/2'),
+        service.resolveVideo('https://vm.tiktok.com/3'),
+        service.resolveVideo('https://vm.tiktok.com/4'),
+      ];
+      // Let the four calls reach axios and occupy their slots.
+      await Promise.resolve();
+      expect(mockedAxios.post).toHaveBeenCalledTimes(4);
+
+      // 5th call over the ceiling: immediate BUSY, no extra axios call.
+      await expect(
+        service.resolveVideo('https://vm.tiktok.com/5'),
+      ).resolves.toEqual({ status: 'error', reason: 'BUSY' });
+      expect(mockedAxios.post).toHaveBeenCalledTimes(4);
+
+      // Release the held calls so a freed slot lets a new request through again.
+      releasers.forEach((resolve) =>
+        resolve({ data: { code: 0, data: { play: 'https://cdn.tikwm.com/v.mp4' } } }),
+      );
+      await Promise.all(inFlight);
+      expect(releaseCount).toBe(4);
+
+      // Swap the mock to a resolved value so the recovery call actually settles
+      // (the pending-promise mock above would otherwise hang it forever).
+      mockedAxios.post.mockResolvedValue({
+        data: { code: 0, data: { play: 'https://cdn.tikwm.com/v.mp4' } },
+      });
+      await expect(
+        service.resolveVideo('https://vm.tiktok.com/6'),
+      ).resolves.toEqual({ status: 'ok', url: 'https://cdn.tikwm.com/v.mp4' });
+      expect(mockedAxios.post).toHaveBeenCalledTimes(5);
+    });
+  });
+
   describe('transient failures (fake timers)', () => {
     beforeEach(() => jest.useFakeTimers());
     afterEach(() => jest.useRealTimers());
